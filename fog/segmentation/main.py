@@ -16,16 +16,41 @@ import base64
 import os
 import threading
 import time
+from importlib import metadata
+from platform import python_version
 
 import cv2
 import numpy as np
 from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.responses import Response
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
 
 NODE_NAME = os.getenv("NODE_NAME", "segmentation-1")
+IMAGE_VERSION = os.getenv("IMAGE_VERSION", "unknown")
+GIT_SHA = os.getenv("GIT_SHA", "unknown")
+BUILD_TIME = os.getenv("BUILD_TIME", "unknown")
 SEG_THRESHOLD = int(os.getenv("SEG_THRESHOLD", "180"))
 IMG_SIZE = int(os.getenv("IMG_SIZE", "128"))
 DELAY_MS = float(os.getenv("DELAY_MS", "0"))
 MAX_CONCURRENCY = int(os.getenv("MAX_CONCURRENCY", "1"))
+
+REQUESTS = Counter("fog_inference_requests_total", "Inference requests by result", ["status"])
+REQUESTS.labels(status="ok")
+REQUESTS.labels(status="error")
+IN_FLIGHT = Gauge("fog_inference_requests_in_flight", "Inference requests currently running")
+REQUEST_DURATION = Histogram(
+    "fog_inference_request_duration_seconds",
+    "Inference request duration in seconds",
+    buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10),
+)
+NODE_READY = Gauge("fog_node_ready", "Whether the segmentation service is ready")
+NODE_READY.set(1)
+NODE_MAX_CONCURRENCY = Gauge("fog_node_max_concurrency", "Configured maximum concurrent inferences")
+NODE_MAX_CONCURRENCY.set(MAX_CONCURRENCY)
+NODE_DELAY_MS = Gauge("fog_node_configured_delay_ms", "Configured demonstration delay in milliseconds")
+NODE_DELAY_MS.set(DELAY_MS)
+BUILD_INFO = Gauge("fog_build_info", "Build metadata for this fog service", ["version", "git_sha"])
+BUILD_INFO.labels(version=IMAGE_VERSION, git_sha=GIT_SHA).set(1)
 
 state = {"requests": 0, "errors": 0, "in_flight": 0, "total_ms": 0.0,
          "started_at": time.time()}
@@ -33,6 +58,16 @@ stats_lock = threading.Lock()
 infer_sem = threading.Semaphore(MAX_CONCURRENCY)  # capacité du réplica
 
 app = FastAPI(title=f"Nœud {NODE_NAME}")
+
+
+def _library_versions() -> dict[str, str]:
+    libraries = {}
+    for name in ("fastapi", "numpy", "opencv-python-headless", "prometheus-client"):
+        try:
+            libraries[name] = metadata.version(name)
+        except metadata.PackageNotFoundError:
+            libraries[name] = "unknown"
+    return libraries
 
 
 def keep_largest_component(mask: np.ndarray) -> np.ndarray:
@@ -64,6 +99,19 @@ def health():
     return {"status": "ok", "node": NODE_NAME}
 
 
+@app.get("/version")
+def version():
+    return {
+        "service": "segmentation",
+        "node": NODE_NAME,
+        "version": IMAGE_VERSION,
+        "git_sha": GIT_SHA,
+        "build_time": BUILD_TIME,
+        "python": python_version(),
+        "libs_clés": _library_versions(),
+    }
+
+
 @app.get("/stats")
 def stats():
     with stats_lock:
@@ -78,11 +126,17 @@ def stats():
         }
 
 
+@app.get("/metrics", include_in_schema=False)
+def metrics():
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+
 # « def » et non « async def » : exécuté dans un thread, la boucle reste libre.
 @app.post("/segment")
 def segment(file: UploadFile = File(...), include_mask: bool = False):
     with stats_lock:
         state["in_flight"] += 1
+    IN_FLIGHT.inc()
     start = time.perf_counter()
     ok = False
     try:
@@ -112,6 +166,9 @@ def segment(file: UploadFile = File(...), include_mask: bool = False):
         raise HTTPException(status_code=400, detail=str(e))
     finally:
         elapsed_ms = (time.perf_counter() - start) * 1000
+        REQUESTS.labels(status="ok" if ok else "error").inc()
+        REQUEST_DURATION.observe(elapsed_ms / 1000.0)
+        IN_FLIGHT.dec()
         with stats_lock:
             state["in_flight"] -= 1
             state["requests"] += 1

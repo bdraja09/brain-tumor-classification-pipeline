@@ -9,6 +9,11 @@
 #   machine-a : agent-a  -> nœuds detection-1, segmentation-2, classification-2
 #   machine-b : agent-b  -> nœuds detection-2, segmentation-1, classification-1
 
+x-agent-build-args: &agent-build-args
+  IMAGE_VERSION: ${IMAGE_VERSION:-dev}
+  GIT_SHA: ${GIT_SHA:-unknown}
+  BUILD_TIME: ${BUILD_TIME:-unknown}
+
 x-agent-env: &agent-env
   PEER_URL: ${PEER_URL:-}
   LOCAL_STEPS: ${LOCAL_STEPS:-detection,segmentation}   # le reste part chez l'autre machine
@@ -19,7 +24,9 @@ x-agent-env: &agent-env
 services:
   agent-a:
     profiles: ["machine-a"]
-    build: ./fog/agent
+    build:
+      context: ./fog/agent
+      args: *agent-build-args
     image: fog-agent-a:latest
     container_name: agent-a
     hostname: agent-a
@@ -39,7 +46,9 @@ services:
 
   agent-b:
     profiles: ["machine-b"]
-    build: ./fog/agent
+    build:
+      context: ./fog/agent
+      args: *agent-build-args
     image: fog-agent-b:latest
     container_name: agent-b
     hostname: agent-b

@@ -3,3 +3,4 @@ fastapi
 python-multipart
 numpy
 opencv-python-headless
+prometheus_client==0.21.1

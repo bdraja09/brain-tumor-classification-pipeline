@@ -22,6 +22,11 @@
 
 name: brain-tumor-fog
 
+x-build-args: &build-args
+  IMAGE_VERSION: ${IMAGE_VERSION:-dev}
+  GIT_SHA: ${GIT_SHA:-unknown}
+  BUILD_TIME: ${BUILD_TIME:-unknown}
+
 x-common: &common
   restart: unless-stopped
   volumes:
@@ -88,7 +93,9 @@ services:
     <<: *detection
     profiles: ["machine-a"]
     image: fog-detection-1:latest
-    build: ./fog/detection
+    build:
+      context: ./fog/detection
+      args: *build-args
     container_name: detection-1
     hostname: detection-1
     environment:
@@ -103,7 +110,9 @@ services:
     <<: *segmentation
     profiles: ["machine-a"]
     image: fog-segmentation-2:latest
-    build: ./fog/segmentation
+    build:
+      context: ./fog/segmentation
+      args: *build-args
     container_name: segmentation-2
     hostname: segmentation-2
     environment:
@@ -118,7 +127,9 @@ services:
     <<: *classification
     profiles: ["machine-a"]
     image: fog-classification-2:latest
-    build: ./fog/classification
+    build:
+      context: ./fog/classification
+      args: *build-args
     container_name: classification-2
     hostname: classification-2
     environment:
@@ -134,7 +145,9 @@ services:
     <<: *detection
     profiles: ["machine-b"]
     image: fog-detection-2:latest
-    build: ./fog/detection
+    build:
+      context: ./fog/detection
+      args: *build-args
     container_name: detection-2
     hostname: detection-2
     environment:
@@ -149,7 +162,9 @@ services:
     <<: *segmentation
     profiles: ["machine-b"]
     image: fog-segmentation-1:latest
-    build: ./fog/segmentation
+    build:
+      context: ./fog/segmentation
+      args: *build-args
     container_name: segmentation-1
     hostname: segmentation-1
     environment:
@@ -164,7 +179,9 @@ services:
     <<: *classification
     profiles: ["machine-b"]
     image: fog-classification-1:latest
-    build: ./fog/classification
+    build:
+      context: ./fog/classification
+      args: *build-args
     container_name: classification-1
     hostname: classification-1
     environment:

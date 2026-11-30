@@ -24,14 +24,20 @@ import threading
 import time
 import uuid
 from contextlib import asynccontextmanager
+from importlib import metadata
+from platform import python_version
 from pathlib import Path
 
 import httpx
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import JSONResponse, Response
+from prometheus_client import CONTENT_TYPE_LATEST, Gauge, generate_latest
 
 # ------------------------------------------------------------------ configuration
 AGENT = os.getenv("AGENT_NAME", "agent")
+IMAGE_VERSION = os.getenv("IMAGE_VERSION", "unknown")
+GIT_SHA = os.getenv("GIT_SHA", "unknown")
+BUILD_TIME = os.getenv("BUILD_TIME", "unknown")
 PEER_URL = os.getenv("PEER_URL", "").rstrip("/")          # ex. http://172.20.10.3:8090
 
 PIPELINE = ["detection", "segmentation", "classification"]
@@ -117,6 +123,8 @@ def sha(data: bytes) -> str:
 
 # ------------------------------------------------------------------ état en mémoire
 state = {"peer_up": None}
+BUILD_INFO = Gauge("fog_build_info", "Build metadata for this fog service", ["version", "git_sha"])
+BUILD_INFO.labels(version=IMAGE_VERSION, git_sha=GIT_SHA).set(1)
 inflight: set = set()        # jobs dont un envoi est en cours (évite les envois en double)
 tasks: set = set()           # références aux tâches de fond
 
@@ -347,10 +355,38 @@ async def lifespan(app):
 app = FastAPI(title=f"Agent {AGENT}", lifespan=lifespan)
 
 
+def _library_versions() -> dict[str, str]:
+    libraries = {}
+    for name in ("fastapi", "httpx", "prometheus-client"):
+        try:
+            libraries[name] = metadata.version(name)
+        except metadata.PackageNotFoundError:
+            libraries[name] = "unknown"
+    return libraries
+
+
 # ------------------------------------------------------------------ API
 @app.get("/health")
 def health():
     return {"status": "ok", "agent": AGENT, "peer_up": state["peer_up"], "local_steps": LOCAL_STEPS}
+
+
+@app.get("/version")
+def version():
+    return {
+        "service": "agent",
+        "node": AGENT,
+        "version": IMAGE_VERSION,
+        "git_sha": GIT_SHA,
+        "build_time": BUILD_TIME,
+        "python": python_version(),
+        "libs_clés": _library_versions(),
+    }
+
+
+@app.get("/metrics", include_in_schema=False)
+def metrics():
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
 @app.post("/jobs", status_code=202)

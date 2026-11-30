@@ -4,3 +4,4 @@ python-multipart
 numpy
 tensorflow-cpu
 opencv-python-headless
+prometheus_client==0.21.1

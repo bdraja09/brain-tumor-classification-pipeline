@@ -6,3 +6,4 @@ scikit-learn
 scikit-image
 joblib
 opencv-python-headless
+prometheus_client==0.21.1

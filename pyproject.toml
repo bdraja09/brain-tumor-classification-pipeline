@@ -1,0 +1,29 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra -q"
+asyncio_mode = "auto"
+
+[tool.coverage.run]
+source = ["fog"]
+omit = ["fog/*/requirements.txt"]
+
+[tool.coverage.report]
+show_missing = true
+skip_empty = true
+# Seuil réaliste pour les services fog sans modèles réels ni appels réseau.
+fail_under = 80
+
+[tool.ruff]
+target-version = "py311"
+line-length = 110
+src = ["fog", "tests", "scripts"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = [
+    "B008",  # FastAPI File(...) / Form(...) dans les signatures de routes
+]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
