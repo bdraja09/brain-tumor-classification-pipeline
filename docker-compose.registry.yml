@@ -1,0 +1,94 @@
+# Déploiement des nœuds B depuis des images versionnées publiées dans GHCR.
+# Définir FOG_IMAGE_TAG (ex. v1.2.0) avant `pull` et `up`.
+
+name: brain-tumor-fog
+
+x-common: &common
+  restart: unless-stopped
+  volumes:
+    - ${MODELS_DIR:-./models}:/models:ro
+
+services:
+  detection-2:
+    <<: *common
+    image: ghcr.io/bdraja09/brain-tumor-classification-pipeline-detection:${FOG_IMAGE_TAG:?Définir FOG_IMAGE_TAG avec une version publiée}
+    container_name: detection-2
+    hostname: detection-2
+    ports: ["8011:8001"]
+    cpus: "${DET_CPUS:-2.0}"
+    mem_limit: ${DET_MEM:-2g}
+    environment:
+      NODE_NAME: detection-2
+      MODEL_PATH: /models/${DET_MODEL_FILE:-tumor_detection_model.h5}
+      DET_THRESHOLD: "${DET_THRESHOLD:-0.4}"
+      TF_THREADS: "${TF_THREADS:-2}"
+      DELAY_MS: "${DELAY_MS:-0}"
+      MAX_CONCURRENCY: "${MAX_CONCURRENCY:-1}"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 60s
+    networks:
+      fog-net:
+        ipv4_address: 172.28.0.12
+    labels: { fog.role: detection, fog.replica: "2", fog.machine: "b" }
+
+  segmentation-1:
+    <<: *common
+    image: ghcr.io/bdraja09/brain-tumor-classification-pipeline-segmentation:${FOG_IMAGE_TAG:?Définir FOG_IMAGE_TAG avec une version publiée}
+    container_name: segmentation-1
+    hostname: segmentation-1
+    ports: ["8002:8002"]
+    cpus: "${SEG_CPUS:-0.5}"
+    mem_limit: ${SEG_MEM:-512m}
+    environment:
+      NODE_NAME: segmentation-1
+      SEG_THRESHOLD: "${SEG_THRESHOLD:-180}"
+      DELAY_MS: "${DELAY_MS:-0}"
+      MAX_CONCURRENCY: "${MAX_CONCURRENCY:-1}"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    networks:
+      fog-net:
+        ipv4_address: 172.28.0.21
+    labels: { fog.role: segmentation, fog.replica: "1", fog.machine: "b" }
+
+  classification-1:
+    <<: *common
+    image: ghcr.io/bdraja09/brain-tumor-classification-pipeline-classification:${FOG_IMAGE_TAG:?Définir FOG_IMAGE_TAG avec une version publiée}
+    container_name: classification-1
+    hostname: classification-1
+    ports: ["8003:8003"]
+    cpus: "${CLS_CPUS:-1.0}"
+    mem_limit: ${CLS_MEM:-1g}
+    environment:
+      NODE_NAME: classification-1
+      MODEL_PATH: /models/${CLS_MODEL_FILE:-brain_tumor_rf/random_forest.joblib}
+      RF_N_JOBS: "1"
+      DELAY_MS: "${DELAY_MS:-0}"
+      MAX_CONCURRENCY: "${MAX_CONCURRENCY:-1}"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8003/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 20s
+    networks:
+      fog-net:
+        ipv4_address: 172.28.0.31
+    labels: { fog.role: classification, fog.replica: "1", fog.machine: "b" }
+
+networks:
+  fog-net:
+    name: fog-net
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
+          gateway: 172.28.0.1
