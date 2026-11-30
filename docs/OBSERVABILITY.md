@@ -73,7 +73,7 @@ docker compose -f docker-compose.registry.yml pull
 docker compose -f docker-compose.registry.yml up -d --force-recreate
 ```
 
-Ce Compose utilise les images GHCR versionnées et conserve les ports B `8011`, `8002` et `8003`. Il n’inclut aucun `build`, n’ouvre aucun port supplémentaire et monte les modèles locaux en lecture seule. Après le redémarrage de B, lancez le contrôle depuis A. La commande demande son adresse Tailscale si `MACHINE_B_IP` n’est pas déjà défini dans l’environnement :
+Ce Compose tire les images GHCR des trois nœuds pipeline et de `agent-b`. Il conserve les ports déjà utilisés par B (`8011`, `8002`, `8003` et `8090` pour l’agent), n’ajoute aucun port et monte les modèles locaux en lecture seule. Après le redémarrage de B, lancez le contrôle depuis A. La commande demande son adresse Tailscale si `MACHINE_B_IP` n’est pas déjà défini dans l’environnement :
 
 ```bash
 MACHINE_B_IP="${MACHINE_B_IP:-}"
