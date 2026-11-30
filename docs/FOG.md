@@ -50,6 +50,9 @@ docker compose ps             # attendre l'état "healthy" (environ 1 minute)
 docker compose logs -f
 ```
 
+Si l'installation des dépendances échoue avec `ReadTimeoutError` vers `pypi.org`,
+vérifiez que Docker Desktop peut accéder à Internet ou qu'il utilise le proxy requis.
+
 ## Tester
 
 ```bash
