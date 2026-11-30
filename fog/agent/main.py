@@ -12,6 +12,10 @@ Cas 2 : panne, rapport et redemande de l'image.
     (POST /report), reçoit la liste des jobs qu'il n'a pas reçus, redemande
     chaque image (GET /jobs/{id}/image), vérifie le hash et envoie son ACK.
 
+Cas 3 : basculement vers le réplica.
+    Pour chaque étape, l'agent connaît une liste ordonnée de nœuds (le nœud local,
+    puis le réplica de l'autre machine). Si un nœud ne répond pas, il essaie le suivant.
+
 Tout est journalisé (console + table « events ») et conservé dans SQLite,
 donc un redémarrage de l'agent ne perd ni les jobs ni les images.
 """
@@ -34,12 +38,21 @@ from fastapi.responses import JSONResponse, Response
 AGENT = os.getenv("AGENT_NAME", "agent")
 PEER_URL = os.getenv("PEER_URL", "").rstrip("/")          # ex. http://172.20.10.3:8090
 
+
+def _urls(var):
+    """Liste ordonnée d'URL séparées par des virgules : nœud local d'abord, puis réplica."""
+    return [u.strip().rstrip("/") for u in os.getenv(var, "").split(",") if u.strip()]
+
+
 PIPELINE = ["detection", "segmentation", "classification"]
-NODES = {                                                   # étape -> (URL du nœud local, route)
-    "detection": (os.getenv("DET_URL", "").rstrip("/"), "/detect"),
-    "segmentation": (os.getenv("SEG_URL", "").rstrip("/"), "/segment"),
-    "classification": (os.getenv("CLS_URL", "").rstrip("/"), "/classify"),
+NODES = {                                                   # étape -> (URLs des nœuds, route)
+    "detection": (_urls("DET_URL"), "/detect"),
+    "segmentation": (_urls("SEG_URL"), "/segment"),
+    "classification": (_urls("CLS_URL"), "/classify"),
 }
+NODE_RETRIES = int(os.getenv("NODE_RETRIES", "2"))           # essais par nœud avant de basculer
+NODE_RETRY_PAUSE_S = float(os.getenv("NODE_RETRY_PAUSE_S", "2"))
+
 # Étapes faites ICI pour un job soumis à cet agent ; le reste part chez l'autre agent.
 LOCAL_STEPS = [s for s in os.getenv("LOCAL_STEPS", "detection,segmentation").split(",") if s]
 STOP_IF_NO_TUMOR = os.getenv("STOP_IF_NO_TUMOR", "1") == "1"
@@ -128,18 +141,41 @@ def spawn(coro):
 
 
 # ------------------------------------------------------------------ exécution des étapes
+async def call_node(client, job_id, step, urls, route, data):
+    """Essaie chaque nœud de la liste (local puis réplica). Lève une erreur si tous échouent."""
+    last = None
+    for idx, url in enumerate(urls):
+        for attempt in range(NODE_RETRIES):
+            try:
+                r = await client.post(f"{url}{route}", files={"file": ("image.jpg", data)})
+                r.raise_for_status()
+                if idx > 0:
+                    log(job_id, "NOEUD_BASCULE", f"{step} : réplica {url} utilisé")
+                return r.json()
+            except httpx.HTTPStatusError as e:
+                if e.response.status_code < 500:
+                    raise                                    # erreur de requête : le réplica n'y changera rien
+                last = e
+            except httpx.TransportError as e:                # ConnectError, timeouts, etc.
+                last = e
+            if attempt + 1 < NODE_RETRIES:
+                await asyncio.sleep(NODE_RETRY_PAUSE_S)      # un nœud qui démarre refuse un moment
+        suite = "essai du réplica" if idx + 1 < len(urls) else "plus de réplica"
+        log(job_id, "NOEUD_INDISPONIBLE", f"{step} : {url} ({type(last).__name__}) -> {suite}")
+    raise RuntimeError(f"{step} : aucun nœud disponible ({type(last).__name__})")
+
+
 async def run_steps(job_id, data: bytes, steps, partial):
-    """Appelle les nœuds locaux. Retourne (résultats, raison d'arrêt ou None)."""
-    async with httpx.AsyncClient(timeout=30) as client:
+    """Appelle les nœuds (avec basculement). Retourne (résultats, raison d'arrêt ou None)."""
+    timeout = httpx.Timeout(30, connect=3)                   # connexion refusée ou injoignable : bascule vite
+    async with httpx.AsyncClient(timeout=timeout) as client:
         for step in steps:
-            url, route = NODES[step]
-            if not url:
-                raise RuntimeError(f"nœud local « {step} » non configuré")
+            urls, route = NODES[step]
+            if not urls:
+                raise RuntimeError(f"nœud « {step} » non configuré")
             log(job_id, "ETAPE_DEBUT", step)
             t0 = time.perf_counter()
-            r = await client.post(f"{url}{route}", files={"file": ("image.jpg", data)})
-            r.raise_for_status()
-            res = r.json()
+            res = await call_node(client, job_id, step, urls, route, data)
             partial[step] = res
             log(job_id, "ETAPE_FIN",
                 f"{step} sur {res.get('node')} en {(time.perf_counter() - t0) * 1000:.0f} ms")
