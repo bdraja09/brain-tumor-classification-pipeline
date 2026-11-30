@@ -1,4 +1,4 @@
-# Agents de coordination : cas 1 (ACK) et cas 2 (reprise après panne)
+# Agents de coordination : ACK, reprise après panne et basculement vers un réplica
 
 Un **agent** (`fog/agent/`) tourne sur chaque machine, à côté de ses trois nœuds. Il ne remplace
 aucun nœud : il enchaîne les appels et gère l'envoi d'une machine à l'autre.
@@ -35,6 +35,31 @@ Si la détection ne trouve pas de tumeur, le pipeline s'arrête sans rien envoye
 4. Le revenant **redemande l'image** (`GET /jobs/{id}/image`), vérifie le hash, envoie son ACK
    (`POST /jobs/{id}/ack`) et traite le job.
 5. Jobs et images sont dans SQLite + un volume Docker : un redémarrage ne perd rien.
+
+## Cas 3 : basculement vers un nœud réplica
+
+Pour chaque étape, l'agent essaie d'abord le nœud local, puis le réplica de l'autre machine
+si le nœud local est inaccessible ou renvoie une erreur serveur (5xx). Les erreurs client
+(4xx) ne déclenchent pas de basculement.
+
+1. Vérifier que `PEER_HOST` contient l'adresse IP de l'autre machine et que ses ports de nœuds
+   sont accessibles. Les ports publiés sont `8001`, `8012`, `8013` sur A et `8011`, `8002`,
+   `8003` sur B.
+2. Sur B, simuler la panne du nœud local de détection :
+   ```powershell
+   docker stop detection-2
+   ```
+3. Soumettre une image depuis B :
+   ```powershell
+   python scripts\demo_agent.py --agent http://localhost:8090 --image samples\irm.jpg
+   ```
+   Les journaux de `agent-b` doivent afficher `NOEUD_INDISPONIBLE`, puis `NOEUD_BASCULE`.
+   Le résultat doit indiquer `detection-1`. Le compteur `fog_agent_node_failovers_total`
+   est également exposé à Prometheus.
+4. Remettre le nœud local en marche :
+   ```powershell
+   docker start detection-2
+   ```
 
 ## Installation (sur chaque machine, depuis la racine du dépôt)
 
@@ -83,6 +108,10 @@ Première tentative `NACK`, deuxième `ACK_RECU`.
    → `ACK_RECU après redemande de l'image`, puis `TERMINE`.
    Sur A (`docker compose logs agent-a`) : `RAPPORT_ENVOYE`, `REDEMANDE_IMAGE`, `IMAGE_RECUE`, `ACK_ENVOYE`.
 
+**Cas 3, basculement vers le réplica** : suivre les étapes ci-dessus. Dans Grafana,
+`detection-2` passe temporairement DOWN, tandis que `detection-1` reste UP ; le panneau
+des bascules peut afficher l'événement. Redémarrer `detection-2` après le test.
+
 Lister les jobs : `python scripts\demo_agent.py --agent http://localhost:8090 --list`.
 
 ## Tester avec plusieurs images et des nœuds lents (pour pouvoir les interrompre)
@@ -105,8 +134,8 @@ appel local est abandonné après 30 s. Gardez donc `DELAY_MS` x nombre d'images
 Pendant que le lot tourne, arrêter un agent (`docker stop agent-a`) puis le relancer (`docker start agent-a`) :
 les jobs en cours sont repris et aucun n'est perdu.
 
-Arrêter un **nœud** (par exemple `docker stop classification-2`) pendant un job fait passer ce job en `ECHEC` :
-l'agent ne bascule pas encore vers le réplica de l'autre machine (amélioration possible).
+Arrêter un nœud local déclenche le basculement uniquement si son réplica distant est joignable.
+Si les deux nœuds sont indisponibles, le job passe en `ECHEC`.
 
 ## Variables (.env)
 
@@ -117,10 +146,12 @@ l'agent ne bascule pas encore vers le réplica de l'autre machine (amélioration
 | `STOP_IF_NO_TUMOR` | Arrêt du pipeline si pas de tumeur | `1` |
 | `ACK_TIMEOUT_S` | Attente maximale d'un ACK | `5` |
 | `RETRY_DELAYS_S` | Pauses entre les réessais | `1,2,4` |
+| `NODE_RETRIES` | Essais par nœud avant le réplica | `2` |
+| `NODE_RETRY_PAUSE_S` | Pause entre essais d'un nœud | `2` |
+| `PEER_HOST` | Adresse IP de l'autre machine, utilisée pour joindre ses nœuds | (obligatoire pour le basculement) |
 
 ## Limites connues
 
 - Le pair est supposé joignable en HTTP ; la sécurité (TLS, authentification) n'est pas traitée.
-- Si un nœud **local** tombe (par exemple `segmentation-1`), le job passe en `ECHEC` : le basculement
-  vers le réplica de l'autre machine est une amélioration possible.
+- Les erreurs client HTTP (4xx) ne déclenchent pas de basculement ; le job échoue directement.
 - L'image reste sur le disque de l'origine tant que le job n'est pas supprimé (pas de nettoyage automatique).

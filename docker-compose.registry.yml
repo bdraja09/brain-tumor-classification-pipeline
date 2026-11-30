@@ -92,6 +92,7 @@ services:
     ports: ["8090:8090"]
     environment:
       AGENT_NAME: agent-b
+      MACHINE_NAME: machine-b
       PEER_URL: ${PEER_URL:-}
       LOCAL_STEPS: ${LOCAL_STEPS:-detection,segmentation}
       STOP_IF_NO_TUMOR: ${STOP_IF_NO_TUMOR:-1}

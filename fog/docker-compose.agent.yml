@@ -1,9 +1,10 @@
-# Agents de coordination (un par machine) : cas 1 (ACK) et cas 2 (reprise après panne).
+# Agents de coordination : ACK, reprise après panne et basculement vers un réplica.
 # Fichier SÉPARÉ : il n'a pas besoin de modifier le docker-compose.yml existant.
 #
 #   docker compose -f docker-compose.yml -f fog/docker-compose.dev.yml -f fog/docker-compose.agent.yml up -d --build
 #
 # Dans le .env de chaque machine, ajouter l'adresse de l'AUTRE machine :
+#   PEER_HOST=<IP de l'autre machine>            (IP seule, sans http:// ni port)
 #   PEER_URL=http://<IP de l'autre machine>:8090
 #
 #   machine-a : agent-a  -> nœuds detection-1, segmentation-2, classification-2
@@ -20,6 +21,8 @@ x-agent-env: &agent-env
   STOP_IF_NO_TUMOR: ${STOP_IF_NO_TUMOR:-1}
   ACK_TIMEOUT_S: ${ACK_TIMEOUT_S:-5}
   RETRY_DELAYS_S: ${RETRY_DELAYS_S:-1,2,4}
+  NODE_RETRIES: ${NODE_RETRIES:-2}
+  NODE_RETRY_PAUSE_S: ${NODE_RETRY_PAUSE_S:-2}
 
 services:
   agent-a:
@@ -35,11 +38,13 @@ services:
     environment:
       <<: *agent-env
       AGENT_NAME: agent-a
-      DET_URL: http://detection-1:8001
-      SEG_URL: http://segmentation-2:8002
-      CLS_URL: http://classification-2:8003
+      MACHINE_NAME: machine-a
+      DET_URL: "http://detection-1:8001,http://${PEER_HOST:-127.0.0.1}:8011"
+      SEG_URL: "http://segmentation-2:8002,http://${PEER_HOST:-127.0.0.1}:8002"
+      CLS_URL: "http://classification-2:8003,http://${PEER_HOST:-127.0.0.1}:8003"
     volumes:
       - agent-a-data:/data
+      - ./fog/agent/main.py:/app/main.py:ro
     networks:
       fog-net:
         ipv4_address: 172.28.0.41
@@ -57,11 +62,13 @@ services:
     environment:
       <<: *agent-env
       AGENT_NAME: agent-b
-      DET_URL: http://detection-2:8001
-      SEG_URL: http://segmentation-1:8002
-      CLS_URL: http://classification-1:8003
+      MACHINE_NAME: machine-b
+      DET_URL: "http://detection-2:8001,http://${PEER_HOST:-127.0.0.1}:8001"
+      SEG_URL: "http://segmentation-1:8002,http://${PEER_HOST:-127.0.0.1}:8012"
+      CLS_URL: "http://classification-1:8003,http://${PEER_HOST:-127.0.0.1}:8013"
     volumes:
       - agent-b-data:/data
+      - ./fog/agent/main.py:/app/main.py:ro
     networks:
       fog-net:
         ipv4_address: 172.28.0.42
