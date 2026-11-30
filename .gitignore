@@ -52,6 +52,11 @@ data/
 *.env
 kaggle.json
 
+# Cibles Prometheus générées depuis MACHINE_B_IP dans .env
+monitoring/prometheus/targets/machine-b.json
+monitoring/prometheus/targets/agents/machine-b.json
+monitoring/prometheus/targets/simulation.json
+
 # ==========================
 # Divers
 # ==========================

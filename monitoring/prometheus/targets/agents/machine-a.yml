@@ -1,0 +1,5 @@
+- targets: ["agent-a:8090"]
+  labels:
+    machine: machine-a
+    node: agent-a
+    task: orchestration

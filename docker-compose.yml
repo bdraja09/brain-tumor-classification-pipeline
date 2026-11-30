@@ -22,16 +22,16 @@
 
 name: brain-tumor-fog
 
-x-build-args: &build-args
-  IMAGE_VERSION: ${IMAGE_VERSION:-dev}
-  GIT_SHA: ${GIT_SHA:-unknown}
-  BUILD_TIME: ${BUILD_TIME:-unknown}
-
 x-common: &common
   restart: unless-stopped
   volumes:
     # Modèles hors Git, montés en lecture seule
     - ${MODELS_DIR:-./models}:/models:ro
+
+x-build-args: &build-args
+  IMAGE_VERSION: ${IMAGE_VERSION:-dev}
+  GIT_SHA: ${GIT_SHA:-unknown}
+  BUILD_TIME: ${BUILD_TIME:-unknown}
 
 # ---------- Détection (TensorFlow) ----------
 x-detection: &detection
@@ -192,6 +192,59 @@ services:
         ipv4_address: 172.28.0.31
     labels: { fog.role: classification, fog.replica: "1", fog.machine: "b" }
 
+  # ======================= OBSERVABILITÉ =======================
+  prometheus:
+    profiles: ["monitoring"]
+    image: prom/prometheus:v3.5.0
+    container_name: fog-prometheus
+    restart: unless-stopped
+    depends_on:
+      - blackbox-exporter
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus/targets:/etc/prometheus/targets:ro
+      - prometheus-data:/prometheus
+    networks:
+      - fog-net
+
+  blackbox-exporter:
+    profiles: ["monitoring"]
+    image: quay.io/prometheus/blackbox-exporter:v0.29.1
+    container_name: fog-blackbox-exporter
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/blackbox_exporter/config.yml
+    volumes:
+      - ./monitoring/blackbox/blackbox.yml:/etc/blackbox_exporter/config.yml:ro
+    networks:
+      - fog-net
+
+  grafana:
+    profiles: ["monitoring"]
+    image: grafana/grafana:12.2.0
+    container_name: fog-grafana
+    restart: unless-stopped
+    depends_on:
+      - prometheus
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    networks:
+      - fog-net
+
 networks:
   fog-net:
     name: fog-net
@@ -200,3 +253,7 @@ networks:
       config:
         - subnet: 172.28.0.0/24
           gateway: 172.28.0.1
+
+volumes:
+  prometheus-data:
+  grafana-data:

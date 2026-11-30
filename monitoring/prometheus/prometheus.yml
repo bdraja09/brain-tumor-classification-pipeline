@@ -1,0 +1,44 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: fog_nodes
+    metrics_path: /metrics
+    scrape_interval: 5s
+    scrape_timeout: 3s
+    file_sd_configs:
+      - files:
+          - /etc/prometheus/targets/*.yml
+          - /etc/prometheus/targets/*.json
+        refresh_interval: 15s
+
+  - job_name: fog_health
+    metrics_path: /probe
+    scrape_interval: 5s
+    scrape_timeout: 3s
+    params:
+      module: [fog_health_200]
+    file_sd_configs:
+      - files:
+          - /etc/prometheus/targets/*.yml
+          - /etc/prometheus/targets/*.json
+        refresh_interval: 15s
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+        replacement: http://$1/health
+      - source_labels: [__address__]
+        target_label: instance
+      - target_label: __address__
+        replacement: fog-blackbox-exporter:9115
+
+  - job_name: fog_agents
+    metrics_path: /metrics
+    scrape_interval: 5s
+    scrape_timeout: 3s
+    file_sd_configs:
+      - files:
+          - /etc/prometheus/targets/agents/*.yml
+          - /etc/prometheus/targets/agents/*.json
+        refresh_interval: 15s

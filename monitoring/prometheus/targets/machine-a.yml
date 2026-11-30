@@ -1,0 +1,17 @@
+- targets: ["detection-1:8001"]
+  labels:
+    machine: machine-a
+    node: detection-1
+    task: detection
+
+- targets: ["segmentation-2:8002"]
+  labels:
+    machine: machine-a
+    node: segmentation-2
+    task: segmentation
+
+- targets: ["classification-2:8003"]
+  labels:
+    machine: machine-a
+    node: classification-2
+    task: classification
